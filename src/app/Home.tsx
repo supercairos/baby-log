@@ -1214,10 +1214,10 @@ export function Home({
             {ageLabel && <span style={s.greetAge}> · {ageLabel}</span>}
           </div>
         </div>
-        {child && (
-          <button onClick={() => { buzz(); setMenu(true); }} style={{ ...s.iconBtn, marginLeft: "auto", padding: 0 }} aria-label={t("home.menu")}>
+        {child?.picture && (
+          <div style={{ marginLeft: "auto" }}>
             <ChildAvatar child={child} on />
-          </button>
+          </div>
         )}
       </div>
       {/* Cold-start failure (no children, nothing cached): the header would say "Loading…"
