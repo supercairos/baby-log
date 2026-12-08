@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.31.0](https://github.com/supercairos/baby-log/compare/baby-log-v1.30.0...baby-log-v1.31.0) (2026-12-08)
+
+
+### Features
+
+* **stash:** give part of a bottle and keep the rest ([165fda9](https://github.com/supercairos/baby-log/commit/165fda9659a0f3f7f6bc1190ec4f9c7b50af9784))
+* **stash:** give part of a bottle and keep the rest ([cfb145c](https://github.com/supercairos/baby-log/commit/cfb145cb4d27736706306dfa7de49cffafd9fb8e))
+* **stash:** one "used" button, one-line actions, feed history on the bottle ([4324254](https://github.com/supercairos/baby-log/commit/43242541d917c19d2fd7c2c568025f23feeb3713))
+
+
+### Bug Fixes
+
+* **home:** plain header picture, no initial badge or menu button ([b9eaadd](https://github.com/supercairos/baby-log/commit/b9eaadd8ab3bce3834bb3db21045af82ce6d739c))
+* **home:** plain header picture, no initial badge or menu button ([5114581](https://github.com/supercairos/baby-log/commit/51145816241d70878b338806b29661c02a3821b0))
+
 ## [1.30.0](https://github.com/supercairos/baby-log/compare/baby-log-v1.29.0...baby-log-v1.30.0) (2026-11-27)
 
 
