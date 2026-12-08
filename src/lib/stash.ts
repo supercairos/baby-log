@@ -96,6 +96,9 @@ export interface StashInfo {
   pumpedAt?: number;
   /** Shared by every bottle poured into the same combined one — see the header. */
   bag?: number;
+  /** Epoch ms it was marked used — kept apart from `at`, which a restate back into the
+   *  location reuses as the storage clock. Absent on entries marked used before this. */
+  usedAt?: number;
   /** Volume of a poured-off portion. Set on the records in `portions` only. */
   ml?: number;
   /** Portions of this session poured off into combined bottles; whatever wasn't poured off
@@ -148,6 +151,7 @@ function decodeRecord(body: string): Omit<StashInfo, "note"> | null {
   let state: StashState = "stored";
   let bag: number | undefined;
   let ml: number | undefined;
+  let usedAt: number | undefined;
   for (const pair of body.trim().split(/\s+/)) {
     const eq = pair.indexOf("=");
     if (eq < 0) continue;
@@ -157,20 +161,24 @@ function decodeRecord(body: string): Omit<StashInfo, "note"> | null {
     else if (key === "state" && isState(value)) state = value;
     else if (key === "bag" && /^\d+$/.test(value)) bag = Number(value);
     else if (key === "ml" && /^\d+$/.test(value)) ml = Number(value);
-    else if (key === "at") {
+    else if (key === "used") {
+      const ms = Date.parse(value);
+      if (!Number.isNaN(ms)) usedAt = ms;
+    } else if (key === "at") {
       const ms = Date.parse(value);
       if (!Number.isNaN(ms)) at = ms;
     }
   }
   if (loc == null || at == null) return null;
-  return { loc, at, state, ...(bag != null ? { bag } : {}), ...(ml != null ? { ml } : {}) };
+  return { loc, at, state, ...(bag != null ? { bag } : {}), ...(ml != null ? { ml } : {}), ...(usedAt != null ? { usedAt } : {}) };
 }
 
 /** Write the stash state back into `notes`, preserving the caregiver's own text. */
 export function encodeStashNotes(info: StashInfo): string {
   const record = (r: StashInfo, ml?: number) => {
     const bag = r.bag != null ? ` bag=${r.bag}` : "";
-    return `[stash loc=${r.loc} at=${new Date(r.at).toISOString()} state=${r.state}${bag}${ml != null ? ` ml=${ml}` : ""}]`;
+    const used = r.state === "used" && r.usedAt != null ? ` used=${new Date(r.usedAt).toISOString()}` : "";
+    return `[stash loc=${r.loc} at=${new Date(r.at).toISOString()} state=${r.state}${bag}${used}${ml != null ? ` ml=${ml}` : ""}]`;
   };
   const prefix = record(info) + (info.portions ?? []).map((p) => record(p, p.ml ?? 0)).join("");
   return info.note ? `${prefix} ${info.note}` : prefix;

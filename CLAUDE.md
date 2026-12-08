@@ -121,10 +121,12 @@ Parser:
   one in the same note (the main record keeps the remainder); `splitPortions` expands them.
   Never split the entry itself — that would rewrite the session log. Unbagging a portion
   merges it back while the rest is still in the fridge.
-- **Partial feeds** ("Une partie…" on a room/fridge/thawed row) reuse the same portion
+- **Partial feeds** ("Utilisé" on a room/fridge/thawed row opens a slider, full by default) reuse the same portion
   records: the volume given becomes `[stash loc=<where> at=<when given> state=used ml=N]`,
   the rest keeps its place and clock (`pourOff` in `lib/stash.ts`, shared with pours). Not
   offered on frozen milk or combined bottles (no single session to take it from).
+  When a bottle was used rides in `used=<iso>`, never in `at`: a restate back into the
+  location reuses `at` as the storage clock, so stamping it would make old milk look fresh.
 - **Pumping to throw away** (after a drink, or a medication that isn't feed-safe) is an
   ordinary reason to express, so the stop sheet's destination row carries a "discard" chip
   beside the locations: the session and its volume are still logged — they count toward

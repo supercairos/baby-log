@@ -178,7 +178,9 @@ function useStashWriter(client: BabyBuddyClient, refresh: () => Promise<unknown>
   /** Give one container a new location/state. Only those travel: the human note, the pumping
    *  time, a portion's volume and the other containers of the session stay as they are. */
   const write = (bottle: StashBottle, next: StashInfo) => {
-    const where = { loc: next.loc, at: next.at, state: next.state, bag: next.bag };
+    // When it was used is stamped the moment it becomes used, and kept through a restate.
+    const usedAt = next.state === "used" ? (next.usedAt ?? Date.now()) : undefined;
+    const where = { loc: next.loc, at: next.at, state: next.state, bag: next.bag, usedAt };
     edit(bottle, (entry) =>
       bottle.part == null
         ? { ...entry, ...where }
@@ -215,7 +217,7 @@ function useStashWriter(client: BabyBuddyClient, refresh: () => Promise<unknown>
   const giveSome = (bottle: TrackedBottle, ml: number, now: number) => {
     if (ml >= bottle.amount) return apply(bottle, { ...bottle.stash, state: "used" });
     buzz();
-    edit(bottle, (entry) => pourOff(entry, bottle.part, { ...bottle.stash, at: now, state: "used", bag: undefined, ml }));
+    edit(bottle, (entry) => pourOff(entry, bottle.part, { ...bottle.stash, at: now, usedAt: now, state: "used", bag: undefined, ml }));
   };
 
   /** Undo a mis-tapped bag: back to the fridge, the clock from when each was pumped — what
@@ -337,12 +339,19 @@ function StashRow({
   const where = stashWhereLabel(stash);
   const sessions = bottle.members != null && bottle.members.length > 1 ? bottle.members : null;
   const pick = palette.stashLoc.freezer;
+  // The actions stay on one line, sharing it equally — a lone chip wrapped onto a second
+  // line read as a separate group.
+  const chipRow = { ...s.chips, flexWrap: "nowrap" as const };
+  const chip = { ...s.chip, flex: "1 1 0", minWidth: 0, padding: "11px 6px", whiteSpace: "nowrap" as const };
   /** How much is being given, while the partial-feed slider is open. */
   const [giving, setGiving] = useState<number | null>(null);
   const steps = pourSteps(bottle.amount);
   // Frozen milk can't be poured from, and a combined bottle has no one session to take it
   // from — it's thawed whole and marked used.
   const canGiveSome = stash != null && !gone && !lapsed && stash.loc !== "freezer" && !bagged && bottle.members == null && steps.length > 1;
+  // How the session has been fed so far, on the bottle it came from: the partial feeds
+  // given out of it, each with when. Kept once the rest is used, frozen or binned.
+  const given = bottle.part == null && bottle.members == null ? (stash?.portions ?? []).filter((p) => p.state === "used") : [];
   const frozenLabel =
     stash?.loc === "freezer"
       ? t("stash.frozenLabel", { pumped: shortDateTime(stash.pumpedAt ?? bottle.pumpedMs), frozen: shortDateTime(stash.at) })
@@ -398,6 +407,24 @@ function StashRow({
               session, for a combined one) and when it went into the freezer. Worded to be
               copied onto the label as is. */}
           {frozenLabel && <div style={{ ...s.entryTime, marginTop: 2, ...dim }}>{frozenLabel}</div>}
+          {/* One line per event, so each feed reads at a glance: what was pumped, then each
+              volume given and when. */}
+          {given.length > 0 && (
+            <div style={{ ...s.entryTime, marginTop: 6, display: "grid", gap: 2 }}>
+              <span><b>{volume(sessionAmount(bottle))}</b> {t("stash.pumpedTotal")}</span>
+              {given.map((p, i) => (
+                <span key={i} style={{ whiteSpace: "nowrap" }}>
+                  − <b>{volume(p.ml ?? 0)}</b> {t("stash.givenAt", { date: shortDateTime(p.usedAt ?? p.at) })}
+                </span>
+              ))}
+              {/* The rest, once it's gone too, so the list adds up to what was pumped. */}
+              {stash?.state === "used" && bottle.amount > 0 && (
+                <span style={{ whiteSpace: "nowrap" }}>
+                  − <b>{volume(bottle.amount)}</b> {stash.usedAt != null ? t("stash.givenAt", { date: shortDateTime(stash.usedAt) }) : t("stash.given")}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         {/* A spent bottle has no deadline left to report, and a countdown beside "used"
             would read as though it were still on offer. */}
@@ -454,11 +481,11 @@ function StashRow({
               )}
             </span>
           </div>
-          <div style={s.chips}>
-            <button onClick={() => { giveSome({ ...bottle, stash }, giving, Date.now()); setGiving(null); }} style={{ ...s.chip, ...chipOn(palette.ok) }}>
+          <div style={chipRow}>
+            <button onClick={() => { giveSome({ ...bottle, stash }, giving, Date.now()); setGiving(null); }} style={{ ...chip, ...chipOn(palette.ok) }}>
               {t("stash.giveConfirm", { volume: volume(giving) })}
             </button>
-            <button onClick={() => { buzz(); setGiving(null); }} style={s.chip}>
+            <button onClick={() => { buzz(); setGiving(null); }} style={chip}>
               {t("common.cancel")}
             </button>
           </div>
@@ -466,13 +493,13 @@ function StashRow({
       )}
 
       {stash != null && !readOnly && !select && giving == null && (
-        <div style={s.chips}>
+        <div style={chipRow}>
           {/* Archived and lapsed rows get the state sheet rather than chips. Archived: the
               bookkeeping tap is easy to mis-hit and nothing else in the app can put the
               state back. Lapsed: the record itself may be wrong — a freeze logged late —
               and only a backdated move can say so (see `StashStateSheet`). */}
           {(gone || lapsed) && (
-            <button onClick={() => { buzz(); onRestate({ ...bottle, stash }); }} style={s.chip}>
+            <button onClick={() => { buzz(); onRestate({ ...bottle, stash }); }} style={chip}>
               {t("stash.restate")}
             </button>
           )}
@@ -481,7 +508,7 @@ function StashRow({
               that would take several sessions with it in one tap — nor on a session split
               across containers, which would take the others with it. */}
           {gone && bottle.members == null && bottle.part == null && !stash.portions?.length && (
-            <button onClick={() => remove(bottle)} style={{ ...s.chip, color: palette.danger }}>
+            <button onClick={() => remove(bottle)} style={{ ...chip, color: palette.danger }}>
               {t("common.delete")}
             </button>
           )}
@@ -491,20 +518,20 @@ function StashRow({
             <>
               {/* Secondary like its neighbours — a filled chip read as the row's current state
                   rather than an action. Green text keeps it findable, as red does for discard. */}
-              <button onClick={() => apply(bottle, { ...stash, state: "used" })} style={{ ...s.chip, color: palette.ok }}>
+              {/* Often only part of a bottle is drunk and the rest kept for the next feed, so
+                  "used" asks how much, starting from all of it. Where only the whole can go,
+                  it's still one tap. */}
+              <button
+                onClick={() => (canGiveSome ? (buzz(), setGiving(bottle.amount)) : apply(bottle, { ...stash, state: "used" }))}
+                style={{ ...chip, color: palette.ok }}
+              >
                 {t("stash.markUsed")}
               </button>
-              {/* Often only part of a bottle is drunk, and the rest kept for the next feed. */}
-              {canGiveSome && (
-                <button onClick={() => { buzz(); setGiving(steps[pourIdx(bottle.amount, bottle.amount / 2)]); }} style={{ ...s.chip, color: palette.ok }}>
-                  {t("stash.giveSome")}
-                </button>
-              )}
               {/* One forward chain: room → fridge → freezer → thawed. Milk left out and then
                   put away is an ordinary move. Nothing offers a way back — refreezing and
                   re-chilling thawed milk are exactly what the guidance rules out. */}
               {stash.loc === "room" && (
-                <button onClick={() => apply(bottle, moveStash(stash, "fridge", now))} style={s.chip}>
+                <button onClick={() => apply(bottle, moveStash(stash, "fridge", now))} style={chip}>
                   {t("stash.moveToFridge")}
                 </button>
               )}
@@ -512,25 +539,25 @@ function StashRow({
                   bottle's state ("frozen") rather than as an action. The expiry date already
                   turns amber when it's close. */}
               {stash.loc === "fridge" && (
-                <button onClick={() => apply(bottle, moveStash(stash, "freezer", now))} style={s.chip}>
+                <button onClick={() => apply(bottle, moveStash(stash, "freezer", now))} style={chip}>
                   {t("stash.moveToFreezer")}
                 </button>
               )}
               {stash.loc === "freezer" && (
-                <button onClick={() => apply(bottle, moveStash(stash, "thawed", now))} style={s.chip}>
+                <button onClick={() => apply(bottle, moveStash(stash, "thawed", now))} style={chip}>
                   {t("stash.thaw")}
                 </button>
               )}
               {/* Undo for a mis-tapped bag — see `unbag`. */}
               {bagged && stash.loc === "freezer" && (
-                <button onClick={() => unbag(bottle)} style={s.chip}>
+                <button onClick={() => unbag(bottle)} style={chip}>
                   {t("stash.unbag")}
                 </button>
               )}
             </>
           )}
           {!gone && (
-            <button onClick={() => apply(bottle, { ...stash, state: "discarded" })} style={{ ...s.chip, color: palette.danger }}>
+            <button onClick={() => apply(bottle, { ...stash, state: "discarded" })} style={{ ...chip, color: palette.danger }}>
               {t("stash.discard")}
             </button>
           )}
