@@ -30,6 +30,10 @@
  *
  *   [stash loc=fridge at=… state=stored][stash loc=freezer at=… state=stored bag=… ml=60] note
  *
+ * A PARTIAL FEED is the same move: 30 ml given from a 150 ml bottle is a portion already
+ * spent (`state=used ml=30`, `at` = when it was given), and the rest keeps its place and its
+ * clock. Fed twice and then frozen, the note carries the frozen rest and two used portions.
+ *
  * Splitting the entry instead would rewrite the session log (two sessions where there was
  * one, amounts that were never pumped) to describe what happened to the milk afterwards.
  *
@@ -92,6 +96,9 @@ export interface StashInfo {
   pumpedAt?: number;
   /** Shared by every bottle poured into the same combined one — see the header. */
   bag?: number;
+  /** Epoch ms it was marked used — kept apart from `at`, which a restate back into the
+   *  location reuses as the storage clock. Absent on entries marked used before this. */
+  usedAt?: number;
   /** Volume of a poured-off portion. Set on the records in `portions` only. */
   ml?: number;
   /** Portions of this session poured off into combined bottles; whatever wasn't poured off
@@ -144,6 +151,7 @@ function decodeRecord(body: string): Omit<StashInfo, "note"> | null {
   let state: StashState = "stored";
   let bag: number | undefined;
   let ml: number | undefined;
+  let usedAt: number | undefined;
   for (const pair of body.trim().split(/\s+/)) {
     const eq = pair.indexOf("=");
     if (eq < 0) continue;
@@ -153,26 +161,42 @@ function decodeRecord(body: string): Omit<StashInfo, "note"> | null {
     else if (key === "state" && isState(value)) state = value;
     else if (key === "bag" && /^\d+$/.test(value)) bag = Number(value);
     else if (key === "ml" && /^\d+$/.test(value)) ml = Number(value);
-    else if (key === "at") {
+    else if (key === "used") {
+      const ms = Date.parse(value);
+      if (!Number.isNaN(ms)) usedAt = ms;
+    } else if (key === "at") {
       const ms = Date.parse(value);
       if (!Number.isNaN(ms)) at = ms;
     }
   }
   if (loc == null || at == null) return null;
-  return { loc, at, state, ...(bag != null ? { bag } : {}), ...(ml != null ? { ml } : {}) };
+  return { loc, at, state, ...(bag != null ? { bag } : {}), ...(ml != null ? { ml } : {}), ...(usedAt != null ? { usedAt } : {}) };
 }
 
 /** Write the stash state back into `notes`, preserving the caregiver's own text. */
 export function encodeStashNotes(info: StashInfo): string {
   const record = (r: StashInfo, ml?: number) => {
     const bag = r.bag != null ? ` bag=${r.bag}` : "";
-    return `[stash loc=${r.loc} at=${new Date(r.at).toISOString()} state=${r.state}${bag}${ml != null ? ` ml=${ml}` : ""}]`;
+    const used = r.state === "used" && r.usedAt != null ? ` used=${new Date(r.usedAt).toISOString()}` : "";
+    return `[stash loc=${r.loc} at=${new Date(r.at).toISOString()} state=${r.state}${bag}${used}${ml != null ? ` ml=${ml}` : ""}]`;
   };
   const prefix = record(info) + (info.portions ?? []).map((p) => record(p, p.ml ?? 0)).join("");
   return info.note ? `${prefix} ${info.note}` : prefix;
 }
 
-/** A freshly pumped bottle: `at` is when it was expressed, so it's the pumping time too. */
+/**
+ * Take `record.ml` out of one container of a session — the session itself (`part`
+ * undefined) or one of its portions — and add `record` as a new portion. Shared by a
+ * partial pour into a combined bottle and a partial feed: both leave the rest where it was,
+ * on its own clock.
+ */
+export function pourOff(entry: StashInfo, part: number | undefined, record: StashInfo): StashInfo {
+  const ml = record.ml ?? 0;
+  const portions = (entry.portions ?? []).map((p, i) => (i === part ? { ...p, ml: (p.ml ?? 0) - ml } : p));
+  return { ...entry, portions: [...portions, { ...record, note: "", portions: undefined }] };
+}
+
+/** A freshly pumped bottle:`at` is when it was expressed, so it's the pumping time too. */
 export function newStash(loc: StashLocation, at: number, note = ""): StashInfo {
   return { loc, at, state: "stored", note, pumpedAt: at };
 }
