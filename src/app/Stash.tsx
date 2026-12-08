@@ -45,6 +45,7 @@ import {
   splitPortions,
   supplySummary,
   moveStash,
+  pourOff,
   STASH_LOCATIONS,
   toBottle,
   type StashBottle,
@@ -203,14 +204,18 @@ function useStashWriter(client: BabyBuddyClient, refresh: () => Promise<unknown>
           write(m, { ...moveStash(m.stash, "freezer", now), bag });
           continue;
         }
-        const poured: StashInfo = { ...moveStash(m.stash, "freezer", now), bag, ml, note: "", portions: undefined };
-        edit(m, (entry) => ({
-          ...entry,
-          // Pouring from a portion takes the volume from that portion, not from the session.
-          portions: [...(entry.portions ?? []).map((p, i) => (i === m.part ? { ...p, ml: (p.ml ?? 0) - ml } : p)), poured],
-        }));
+        // Pouring from a portion takes the volume from that portion, not from the session.
+        edit(m, (entry) => pourOff(entry, m.part, { ...moveStash(m.stash, "freezer", now), bag, ml }));
       }
     }
+  };
+
+  /** Feed part of a bottle: the given volume becomes a used portion stamped now, and the
+   *  rest stays where it is on its own clock (see lib/stash). All of it is plain "used". */
+  const giveSome = (bottle: TrackedBottle, ml: number, now: number) => {
+    if (ml >= bottle.amount) return apply(bottle, { ...bottle.stash, state: "used" });
+    buzz();
+    edit(bottle, (entry) => pourOff(entry, bottle.part, { ...bottle.stash, at: now, state: "used", bag: undefined, ml }));
   };
 
   /** Undo a mis-tapped bag: back to the fridge, the clock from when each was pumped — what
@@ -255,7 +260,7 @@ function useStashWriter(client: BabyBuddyClient, refresh: () => Promise<unknown>
         return want && b.notes !== encodeStashNotes(want) ? { ...b, stash: want } : b;
       });
 
-  return { apply, bagIt, unbag, remove, overlay };
+  return { apply, bagIt, giveSome, unbag, remove, overlay };
 }
 
 /** What the pour slider stops on: every 5 ml, and the whole bottle at the top even when its
@@ -281,6 +286,7 @@ function StashRow({
   bottle,
   now,
   apply,
+  giveSome,
   remove,
   unbag,
   onRestate,
@@ -289,6 +295,7 @@ function StashRow({
   bottle: StashBottle;
   now: number;
   apply: (bottle: StashBottle, next: StashInfo) => void;
+  giveSome: (bottle: TrackedBottle, ml: number, now: number) => void;
   remove: (bottle: StashBottle) => void;
   unbag: (bottle: StashBottle) => void;
   /** Open the state sheet on this bottle — see `StashStateSheet`. */
@@ -297,7 +304,7 @@ function StashRow({
    *  `pour` is how much of it goes in — all of it unless the slider says otherwise. */
   select?: { checked: boolean; onToggle: () => void; pour: number; onPour: (ml: number) => void };
 }) {
-  const { s } = useStyles();
+  const { s, chipOn } = useStyles();
   const { palette } = useTheme();
   const { t } = useTranslation();
   const freshness = useFreshness();
@@ -330,6 +337,12 @@ function StashRow({
   const where = stashWhereLabel(stash);
   const sessions = bottle.members != null && bottle.members.length > 1 ? bottle.members : null;
   const pick = palette.stashLoc.freezer;
+  /** How much is being given, while the partial-feed slider is open. */
+  const [giving, setGiving] = useState<number | null>(null);
+  const steps = pourSteps(bottle.amount);
+  // Frozen milk can't be poured from, and a combined bottle has no one session to take it
+  // from — it's thawed whole and marked used.
+  const canGiveSome = stash != null && !gone && !lapsed && stash.loc !== "freezer" && !bagged && bottle.members == null && steps.length > 1;
   const frozenLabel =
     stash?.loc === "freezer"
       ? t("stash.frozenLabel", { pumped: shortDateTime(stash.pumpedAt ?? bottle.pumpedMs), frozen: shortDateTime(stash.at) })
@@ -419,7 +432,40 @@ function StashRow({
         </div>
       )}
 
-      {stash != null && !readOnly && !select && (
+      {/* A partial feed: how much was given. The rest stays where it is. */}
+      {stash != null && giving != null && !select && (
+        <>
+          <div style={s.sliderRow}>
+            <input
+              type="range"
+              min={0}
+              max={steps.length - 1}
+              step={1}
+              value={pourIdx(bottle.amount, giving)}
+              aria-label={t("stash.giveAmount")}
+              aria-valuetext={`${giving} ml`}
+              onChange={(e) => setGiving(steps[Number(e.target.value)])}
+              style={{ ...s.slider, accentColor: palette.ok }}
+            />
+            <span style={{ ...s.sliderValue, display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+              {giving} ml
+              {giving < bottle.amount && (
+                <span style={{ ...s.entryTime, fontSize: 12, fontFamily: palette.body }}>{t("stash.giveRest", { volume: volume(bottle.amount - giving) })}</span>
+              )}
+            </span>
+          </div>
+          <div style={s.chips}>
+            <button onClick={() => { giveSome({ ...bottle, stash }, giving, Date.now()); setGiving(null); }} style={{ ...s.chip, ...chipOn(palette.ok) }}>
+              {t("stash.giveConfirm", { volume: volume(giving) })}
+            </button>
+            <button onClick={() => { buzz(); setGiving(null); }} style={s.chip}>
+              {t("common.cancel")}
+            </button>
+          </div>
+        </>
+      )}
+
+      {stash != null && !readOnly && !select && giving == null && (
         <div style={s.chips}>
           {/* Archived and lapsed rows get the state sheet rather than chips. Archived: the
               bookkeeping tap is easy to mis-hit and nothing else in the app can put the
@@ -448,6 +494,12 @@ function StashRow({
               <button onClick={() => apply(bottle, { ...stash, state: "used" })} style={{ ...s.chip, color: palette.ok }}>
                 {t("stash.markUsed")}
               </button>
+              {/* Often only part of a bottle is drunk, and the rest kept for the next feed. */}
+              {canGiveSome && (
+                <button onClick={() => { buzz(); setGiving(steps[pourIdx(bottle.amount, bottle.amount / 2)]); }} style={{ ...s.chip, color: palette.ok }}>
+                  {t("stash.giveSome")}
+                </button>
+              )}
               {/* One forward chain: room → fridge → freezer → thawed. Milk left out and then
                   put away is an ordinary move. Nothing offers a way back — refreezing and
                   re-chilling thawed milk are exactly what the guidance rules out. */}
@@ -672,7 +724,7 @@ export function PumpDayList({
   // write; the inventory's own query is invalidated too, since both show the same bottle.
   const refresh = () =>
     Promise.all([qc.invalidateQueries({ queryKey: ["calendar"] }), qc.invalidateQueries({ queryKey: ["pumpings"] })]);
-  const { apply, unbag, remove, overlay } = useStashWriter(client, refresh, onWriteFailed);
+  const { apply, giveSome, unbag, remove, overlay } = useStashWriter(client, refresh, onWriteFailed);
   const [restating, setRestating] = useState<TrackedBottle | null>(null);
 
   // Newest first: this is the day's log, not the inventory (see `byPumped`).
@@ -696,7 +748,7 @@ export function PumpDayList({
         {t("stash.dayTitle")} · {t("stash.total", { count: sessions.length, volume: volume(total) })}
       </div>
       {bottles.map((b) => (
-        <StashRow key={bottleKey(b)} bottle={b} now={now} apply={apply} unbag={unbag} remove={remove} onRestate={setRestating} />
+        <StashRow key={bottleKey(b)} bottle={b} now={now} apply={apply} giveSome={giveSome} unbag={unbag} remove={remove} onRestate={setRestating} />
       ))}
       <StashStateSheet bottle={restating} now={now} onApply={(b, next) => { apply(b, next); setRestating(null); }} onClose={() => setRestating(null)} />
     </section>
@@ -752,7 +804,7 @@ export function StashPage({
   /** How much of each picked bottle goes in, when not all of it. */
   const [pours, setPours] = useState<Record<string, number>>({});
   const [restating, setRestating] = useState<TrackedBottle | null>(null);
-  const { apply, bagIt, unbag, remove, overlay } = useStashWriter(client, refresh, onWriteFailed);
+  const { apply, bagIt, giveSome, unbag, remove, overlay } = useStashWriter(client, refresh, onWriteFailed);
 
   /** One per session — supply counts what was expressed, so it reads these. */
   const bottles = useMemo(
@@ -806,6 +858,7 @@ export function StashPage({
         bottle={b}
         now={now}
         apply={apply}
+        giveSome={giveSome}
         unbag={unbag}
         remove={remove}
         onRestate={setRestating}

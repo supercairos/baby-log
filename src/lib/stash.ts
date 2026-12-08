@@ -30,6 +30,10 @@
  *
  *   [stash loc=fridge at=… state=stored][stash loc=freezer at=… state=stored bag=… ml=60] note
  *
+ * A PARTIAL FEED is the same move: 30 ml given from a 150 ml bottle is a portion already
+ * spent (`state=used ml=30`, `at` = when it was given), and the rest keeps its place and its
+ * clock. Fed twice and then frozen, the note carries the frozen rest and two used portions.
+ *
  * Splitting the entry instead would rewrite the session log (two sessions where there was
  * one, amounts that were never pumped) to describe what happened to the milk afterwards.
  *
@@ -172,7 +176,19 @@ export function encodeStashNotes(info: StashInfo): string {
   return info.note ? `${prefix} ${info.note}` : prefix;
 }
 
-/** A freshly pumped bottle: `at` is when it was expressed, so it's the pumping time too. */
+/**
+ * Take `record.ml` out of one container of a session — the session itself (`part`
+ * undefined) or one of its portions — and add `record` as a new portion. Shared by a
+ * partial pour into a combined bottle and a partial feed: both leave the rest where it was,
+ * on its own clock.
+ */
+export function pourOff(entry: StashInfo, part: number | undefined, record: StashInfo): StashInfo {
+  const ml = record.ml ?? 0;
+  const portions = (entry.portions ?? []).map((p, i) => (i === part ? { ...p, ml: (p.ml ?? 0) - ml } : p));
+  return { ...entry, portions: [...portions, { ...record, note: "", portions: undefined }] };
+}
+
+/** A freshly pumped bottle:`at` is when it was expressed, so it's the pumping time too. */
 export function newStash(loc: StashLocation, at: number, note = ""): StashInfo {
   return { loc, at, state: "stored", note, pumpedAt: at };
 }

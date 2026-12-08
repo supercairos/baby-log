@@ -121,6 +121,10 @@ Parser:
   one in the same note (the main record keeps the remainder); `splitPortions` expands them.
   Never split the entry itself — that would rewrite the session log. Unbagging a portion
   merges it back while the rest is still in the fridge.
+- **Partial feeds** ("Une partie…" on a room/fridge/thawed row) reuse the same portion
+  records: the volume given becomes `[stash loc=<where> at=<when given> state=used ml=N]`,
+  the rest keeps its place and clock (`pourOff` in `lib/stash.ts`, shared with pours). Not
+  offered on frozen milk or combined bottles (no single session to take it from).
 - **Pumping to throw away** (after a drink, or a medication that isn't feed-safe) is an
   ordinary reason to express, so the stop sheet's destination row carries a "discard" chip
   beside the locations: the session and its volume are still logged — they count toward
